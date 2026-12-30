@@ -1,0 +1,7 @@
+# Exclude patterns
+
+- .cache/***
+- *~
+
+# Include patterns
+
