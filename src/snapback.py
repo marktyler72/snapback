@@ -1,14 +1,22 @@
 #! /usr/bin/python
 # snapback.py - Backup program using rsync.
+# The basic strategy is to use rsync to copy the files to a temporary directory (in_progress) and then once 
+# the copy completes successfully move the directory to a name reflecting the date and time of the backup. 
+# The rsync uses hardlinks to minimise the space used by multiple backups.
+#
+# Backups are pruned if they are more than 30 days old, keeping one per month.
 
 import typing
 import logging
+import logging.handlers
 import time
 import datetime
 import pathlib
 import shutil
 import subprocess
 import socket
+
+VERSION = '0.5'
 
 class SnapbackException(Exception): ...
 
@@ -27,28 +35,36 @@ class Snapback(object):
 
         self.src_dir = src_dir
 
+        src_dir_hash = self.src_dir.replace("/", "#")
+        backup_name = self.src_node + ":" + src_dir_hash
+        backup_name = backup_name.removesuffix("#")
+
         # Check that the snapshot root directory exists.
         snapshot_path = pathlib.Path(self.snapshot_root_dir)
         if (snapshot_path.exists()):
-            if (snapshot_path.is_dir() == True):
-                # Create a logger and connect to a file
-                self.logger = logging.getLogger(__name__)
-                src_dir_hash = self.src_dir.replace("/", "#")
-                backup_name = self.src_node + ":" + src_dir_hash
-                backup_name = backup_name.removesuffix("#")
-                logging.basicConfig(filename=f"{self.snapshot_root_dir}{backup_name}.log", \
-                                    level=logging.INFO, \
-                                    format='%(asctime)s %(levelname)s:%(message)s', \
-                                    datefmt='%Y-%m-%d %H:%M:%S')
-            else:
+            if (not snapshot_path.is_dir()):
                 print(f"Snapshot path {snapshot_path} is not a directory. Aborting.")
                 raise SnapbackException
         else:
             print(f"Snapshot path {snapshot_path} does not exist. Aborting.")
             raise SnapbackException
 
+        # Create a logger and connect to a file
+        self.logger = logging.getLogger(__name__)
+        self.logger.setLevel(logging.INFO)
+
+        # Add the log message handler to the logger
+        handler = logging.handlers.RotatingFileHandler(f"{self.snapshot_root_dir}snapback.log", \
+                                                        maxBytes=20000, backupCount=5)
+        formatter = logging.Formatter(fmt='%(asctime)s %(levelname)s:%(message)s', datefmt='%Y-%m-%d %H:%M:%S')
+        handler.setFormatter(formatter)
+        self.logger.addHandler(handler)
+
+        self.logger.info(f'*** Snapback version {VERSION} running on {self.node} ***')
+        self.logger.info(f'Backup of {self.src_dir} from {self.src_node}')
+        
         # Check to see if we can talk to the src_node.
-        if (not self.src_host_alive(self.src_node)):
+        if (not self.src_host_alive()):
             raise SnapbackException
 
         # Create the backup directory
@@ -64,13 +80,13 @@ class Snapback(object):
         if (temp_snapshot_path.exists()):
             shutil.rmtree(temp_snapshot_path)
         
-    def src_host_alive(self, src_node: str)->bool:
+    def src_host_alive(self)->bool:
         try:
             if (self.node != self.src_node):
-                result = subprocess.run("ping -c 1 " + src_node, shell=True, check=True)
+                result = subprocess.run("ping -c 1 " + self.src_node, shell=True, check=True)
             return True
         except subprocess.SubprocessError as e:
-            self.logger.error(f"Could not communicate with {src_node}. {e}")
+            self.logger.error(f"Could not communicate with {self.src_node}. {e}")
         return False
     
     def do_backup(self, filter: str):
@@ -85,6 +101,7 @@ class Snapback(object):
         else:
             snapshot_src = self.src_node + ":" + self.src_dir
 
+        # Construct the destination directory names
         latest_link = self.backup_dir + "latest"
         now = time.localtime()
         self.current_time_str = time.strftime(f"%Y-%m-%dT%H-%M-%S", now)
@@ -146,9 +163,6 @@ class Snapback(object):
                     monthly_backups[month_str] = True
 
 
-def remote_backup(server: str, dir_root: str, backup_dir: str):
-    pass
-
 def main():
 
 # Parse the command line 
@@ -158,7 +172,6 @@ def main():
     parser.add_argument("--node", type=str, help="source node", default="localhost")
     parser.add_argument("--src_dir", type=str, help="source directory to backup", default="/home")
     parser.add_argument("--filter", type=str, help="filter file to apply", default="")
-    parser.add_argument("-v", "--verbosity", action="count", default=0)
     args = parser.parse_args()
 
 # Now start the backup
