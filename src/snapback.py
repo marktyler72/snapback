@@ -8,6 +8,7 @@ import datetime
 import pathlib
 import shutil
 import subprocess
+import socket
 
 class SnapbackException(Exception): ...
 
@@ -17,14 +18,23 @@ class Snapback(object):
         self.logger = None
 
     def initialise(self, src_node: str, src_dir: str):
+        # Work out which node we are running on.
+        self.node = socket.gethostname()
+        if (src_node == "localhost"):
+            self.src_node = self.node
+        else:
+            self.src_node = src_node
+
+        self.src_dir = src_dir
+
         # Check that the snapshot root directory exists.
         snapshot_path = pathlib.Path(self.snapshot_root_dir)
         if (snapshot_path.exists()):
             if (snapshot_path.is_dir() == True):
                 # Create a logger and connect to a file
                 self.logger = logging.getLogger(__name__)
-                src_dir_hash = src_dir.replace("/", "#")
-                backup_name = src_node + ":" + src_dir_hash
+                src_dir_hash = self.src_dir.replace("/", "#")
+                backup_name = self.src_node + ":" + src_dir_hash
                 backup_name = backup_name.removesuffix("#")
                 logging.basicConfig(filename=f"{self.snapshot_root_dir}{backup_name}.log", \
                                     level=logging.INFO, \
@@ -38,10 +48,7 @@ class Snapback(object):
             raise SnapbackException
 
         # Check to see if we can talk to the src_node.
-        if (self.src_host_alive(src_node)):
-            self.src_node = src_node
-            self.src_dir = src_dir
-        else:
+        if (not self.src_host_alive(self.src_node)):
             raise SnapbackException
 
         # Create the backup directory
@@ -59,8 +66,8 @@ class Snapback(object):
         
     def src_host_alive(self, src_node: str)->bool:
         try:
-            result = subprocess.run("ping -c 1 " + src_node, shell=True, check=True)
-            print(result)
+            if (self.node != self.src_node):
+                result = subprocess.run("ping -c 1 " + src_node, shell=True, check=True)
             return True
         except subprocess.SubprocessError as e:
             self.logger.error(f"Could not communicate with {src_node}. {e}")
@@ -73,7 +80,7 @@ class Snapback(object):
         else:
             filter_arg = "--exclude-from=" + filter
 
-        if (self.src_node == "localhost"):
+        if (self.src_node == self.node):
             snapshot_src = self.src_dir
         else:
             snapshot_src = self.src_node + ":" + self.src_dir
