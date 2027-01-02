@@ -83,7 +83,7 @@ class Snapback(object):
     def src_host_alive(self)->bool:
         try:
             if (self.node != self.src_node):
-                result = subprocess.run("ping -c 1 " + self.src_node, shell=True, check=True)
+                result = subprocess.run("ping -q -c 1 " + self.src_node, shell=True, stdout=subprocess.DEVNULL)
             return True
         except subprocess.SubprocessError as e:
             self.logger.error(f"Could not communicate with {self.src_node}. {e}")
@@ -110,7 +110,7 @@ class Snapback(object):
         temp_snapshot_dest = self.backup_dir + "in_progress"
 
         # Prepare the rsync command and execute
-        rsync_cmd = f"/usr/bin/rsync -aPh {filter_arg} --link-dest={latest_link}/ {snapshot_src} {temp_snapshot_dest}" 
+        rsync_cmd = f"/usr/bin/rsync -ahq {filter_arg} --link-dest={latest_link}/ {snapshot_src} {temp_snapshot_dest}" 
         try:
             self.logger.info(f"Starting backup {rsync_cmd}")
             result = subprocess.run(rsync_cmd, shell=True, check=True)

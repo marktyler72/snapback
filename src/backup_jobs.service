@@ -1,0 +1,5 @@
+[Unit]
+Description="Backup jobs service"
+
+[Service]
+ExecStart=/backup/backup_everything.bash
